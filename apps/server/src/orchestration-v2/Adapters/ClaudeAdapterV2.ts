@@ -7069,14 +7069,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
         const taskOutputTails = new Map<
           string,
-          { readonly fiber: Fiber.Fiber<void>; readonly stop: Deferred.Deferred<void> }
+          {
+            readonly threadId: ThreadId;
+            readonly fiber: Fiber.Fiber<void>;
+            readonly stop: Deferred.Deferred<void>;
+          }
         >();
         // Waits for the tail's last read so its output lands before the call settles.
-        const stopTaskOutputTail = (toolUseId: string) =>
+        const stopTaskOutputTail = (toolCall: ActiveClaudeToolCall) =>
           Effect.suspend(() => {
-            const tail = taskOutputTails.get(toolUseId);
-            if (tail === undefined) return Effect.void;
-            taskOutputTails.delete(toolUseId);
+            const tail = taskOutputTails.get(toolCall.nativeItemId);
+            if (tail?.threadId !== toolCall.threadId) return Effect.void;
+            taskOutputTails.delete(toolCall.nativeItemId);
             return Deferred.succeed(tail.stop, undefined).pipe(
               Effect.andThen(Fiber.await(tail.fiber)),
               Effect.asVoid,
@@ -10547,7 +10551,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (toolNonExecutionKind === "user-rejected" &&
               input.context !== null &&
               (yield* Ref.get(interruptedTurns)).has(input.context.providerTurnId));
-          yield* stopTaskOutputTail(toolCall.nativeItemId);
+          yield* stopTaskOutputTail(toolCall);
           yield* emitToolCallArtifacts(
             buildToolCallArtifacts({
               idPrefix: toolCall.idPrefix,
@@ -11060,7 +11064,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           readonly completedAt: DateTime.Utc;
         }) {
           for (const toolCall of input.toolCalls) {
-            yield* stopTaskOutputTail(toolCall.nativeItemId);
+            yield* stopTaskOutputTail(toolCall);
             yield* emitToolCallArtifacts(
               buildToolCallArtifacts({
                 idPrefix: toolCall.idPrefix,
@@ -13447,7 +13451,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   Effect.provideService(Path.Path, path),
                   Effect.forkIn(sessionScope),
                 );
-                taskOutputTails.set(tailedCall.nativeItemId, { fiber, stop });
+                taskOutputTails.set(tailedCall.nativeItemId, {
+                  threadId: tailedCall.threadId,
+                  fiber,
+                  stop,
+                });
               }
               context.ignoredTaskIds.add(message.task_id);
               yield* applyBackgroundTaskRosterMessage({
