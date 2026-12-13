@@ -1960,6 +1960,74 @@ const pruneLaunchEvents = Effect.gen(function* () {
   assert.isEmpty(yield* sql`SELECT 1 FROM orchestration_events WHERE event_type = 'run.created'`);
 }).pipe(Effect.provide(ProjectionMaintenance.layer));
 
+it.effect("a launch replay cannot replace a manual retry's blocking setup", () =>
+  Effect.gen(function* () {
+    const retryStarted = yield* Deferred.make<void>();
+    const finishRetry = yield* Deferred.make<void>();
+    let firstSetup = true;
+    const harness = makeHarness({
+      runSetup: ({ worktreePath }) => {
+        const fail = firstSetup;
+        firstSetup = false;
+        return Effect.succeed({
+          status: "started",
+          scriptId: "prepare",
+          scriptName: "Prepare",
+          scriptCommand: "node setup.cjs",
+          terminalId: "prepare-terminal",
+          cwd: worktreePath,
+          async: false,
+          completion: fail
+            ? Effect.succeed({ exitCode: 1, durationMs: 0 })
+            : Deferred.succeed(retryStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(finishRetry)),
+                Effect.as({ exitCode: 0, durationMs: 0 }),
+              ),
+        });
+      },
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const input = launchInput({
+        command: "launch",
+        thread: "thread:manual-retry",
+        message: "First message",
+        workspace: { type: "worktree", baseRef: "main" },
+      });
+      const first = yield* launches.launch(input);
+      const { threadId } = first;
+      yield* tracker.awaitWorkspaceRelease(threadId);
+      yield* pruneLaunchEvents;
+      const manual = {
+        commandId: CommandId.make("retry"),
+        threadId,
+        runId: first.projection.runs[0]!.id,
+      };
+      const retry = yield* launches.retryPreparation(manual);
+      yield* Deferred.await(retryStarted);
+      const replay = yield* launches.launch(input);
+      assert.equal(replay.sequence, first.sequence);
+      assert.equal((yield* launches.retryPreparation(manual)).sequence, retry.sequence);
+      yield* Deferred.succeed(finishRetry, undefined);
+      yield* tracker.awaitWorkspaceRelease(threadId);
+      assert.equal(harness.createWorktree.mock.calls.length, 1);
+      assert.equal(harness.runSetup.mock.calls.length, 2);
+      const projection = yield* threads.getThreadProjection(threadId);
+      assert.deepEqual(
+        projection.runs.map((run) => run.status),
+        ["starting"],
+      );
+      const sql = yield* SqlClient.SqlClient;
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = 'provider-turn.start'`,
+        1,
+      );
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect("replays a server-allocated launch before and after event pruning", () =>
   Effect.gen(function* () {
     const setupEntered = yield* Deferred.make<void>();
