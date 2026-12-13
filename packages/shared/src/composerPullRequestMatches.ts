@@ -33,6 +33,13 @@ export function composerPullRequestsFromLinks(
   );
 }
 
+export function compareComposerPullRequestsByRecency(
+  left: ComposerPullRequestMatch,
+  right: ComposerPullRequestMatch,
+): number {
+  return (Date.parse(right.updatedAt) || 0) - (Date.parse(left.updatedAt) || 0);
+}
+
 export function filterComposerPullRequestMatches<
   Entry extends ComposerPullRequestMatch,
   Linked extends ComposerPullRequestMatch = never,
@@ -67,14 +74,13 @@ export function filterComposerPullRequestMatches<
     }
   }
   const isLinked = (entry: Entry | Linked) => linkedKeys.has(keyOf(entry));
-  const updatedAtMs = (entry: ComposerPullRequestMatch) => Date.parse(entry.updatedAt) || 0;
   // Hermes has no ES2023 array methods, so sort a fresh array.
   return [...uniqueEntries.values()]
     .sort(
       (left, right) =>
         Number(isExactMatch(right)) - Number(isExactMatch(left)) ||
         Number(isLinked(right)) - Number(isLinked(left)) ||
-        updatedAtMs(right) - updatedAtMs(left),
+        compareComposerPullRequestsByRecency(left, right),
     )
     .slice(0, input.limit);
 }

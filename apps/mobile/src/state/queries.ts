@@ -3,6 +3,7 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
+  compareComposerPullRequestsByRecency,
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
   withLinkedComposerPullRequestsFirst,
@@ -205,9 +206,7 @@ export function useComposerPullRequestSearch(input: {
     }
     return withLinkedComposerPullRequestsFirst({
       keyOf: threadPullRequestKeyOf,
-      matches: [...unique.values()].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      ),
+      matches: [...unique.values()].sort(compareComposerPullRequestsByRecency),
       linked,
       query: query ?? "",
       limit: 20,
