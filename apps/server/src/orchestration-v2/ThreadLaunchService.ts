@@ -195,6 +195,7 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
     operation: Schema.Literals([
       "resolve-project",
       "read-receipt",
+      "check-legacy-setup",
       "generate-metadata",
       "provision-worktree",
       "run-setup-script",
@@ -1815,7 +1816,7 @@ const make = Effect.gen(function* () {
         created.payload.worktreePath === null &&
         (yield* eventSink
           .recoverUnboundLaunch(input.commandId, threadId, input.projectId, created.payload.branch)
-          .pipe(Effect.mapError(mapError(input, "update-thread", threadId))))
+          .pipe(Effect.mapError(mapError(input, "check-legacy-setup", threadId))))
       ) {
         setup = { setupOwner: null };
       }
@@ -1854,7 +1855,7 @@ const make = Effect.gen(function* () {
             // script could repeat its side effects even if it finished successfully.
             if (committedThread.worktreePath !== null) {
               const settings = yield* serverSettings.getSettings.pipe(
-                Effect.mapError(mapError(input, "run-setup-script", threadId)),
+                Effect.mapError(mapError(input, "check-legacy-setup", threadId)),
               );
               if (setupProjectScript(resolveProjectScripts(settings, project))?.async === false)
                 return yield* new ThreadLaunchRefusedError({ threadId, reason: "unknown-setup" });
