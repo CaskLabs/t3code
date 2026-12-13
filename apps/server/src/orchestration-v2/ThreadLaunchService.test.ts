@@ -1808,19 +1808,18 @@ it.effect("keeps the first message from starting during blocking worktree setup"
       const original = { ...draft, initialMessage: prompt.initialMessage };
       const held = yield* launches.launch(original).pipe(Effect.flip);
       assert.deepInclude(held, { _tag: "ThreadLaunchRefusedError", reason: "preparing" });
-      const send = (attempt: string) =>
-        threads.sendToThread({
-          commandId: CommandId.make(`command:launch:empty-worktree:${attempt}`),
-          projectId,
-          threadId,
-          messageId: MessageId.make(`message:launch:empty-worktree:${attempt}`),
-          text: "Use the files prepared by setup",
-          attachments: [],
-          mode: "queue",
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(send("during-setup"))));
+      const send = threads.sendToThread({
+        commandId: CommandId.make("command:launch:empty-worktree:send"),
+        projectId,
+        threadId,
+        messageId: MessageId.make("message:launch:empty-worktree:send"),
+        text: "Use the files prepared by setup",
+        attachments: [],
+        mode: "queue",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(send)));
       assert.deepEqual((yield* threads.getThreadProjection(threadId)).runs, []);
 
       const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
@@ -1829,7 +1828,7 @@ it.effect("keeps the first message from starting during blocking worktree setup"
       const started = yield* launches.launch(original);
       assert.isFalse(started.resumed);
       assert.equal(started.projection.runs[0]?.status, "starting");
-      yield* send("after-setup");
+      assert.equal((yield* send).delivery, "queued");
       const replay = yield* launches.launch(original);
       assert.lengthOf(replay.projection.runs, 2);
       assert.isTrue(replay.resumed);
@@ -1892,11 +1891,25 @@ it.effect("finishes an empty worktree launch retried after a server restart", ()
         })
         .pipe(Effect.flip);
       assert.deepInclude(competing, { _tag: "ThreadLaunchRefusedError", reason: "preparing" });
+      const send = threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("first-send"),
+        threadId: input.threadId,
+        messageId: MessageId.make("first-message"),
+        text: "First",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.equal((yield* Effect.flip(send))._tag, "OrchestratorCommandRejectedError");
       const retry = yield* launches.launch(input);
       assert.equal(retry.threadId, input.threadId);
       yield* tracker.awaitWorkspaceRelease(retry.threadId);
-      const { thread } = yield* threads.getThreadProjection(retry.threadId);
+      yield* send;
+      const { thread, runs } = yield* threads.getThreadProjection(retry.threadId);
       assert.equal(thread.worktreePath, "/repo-worktrees/feature");
+      assert.equal(runs[0]?.status, "starting");
     }).pipe(Effect.provide(afterRestart.layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
