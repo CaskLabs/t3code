@@ -2502,6 +2502,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
         childWorktreeRepositories: launches.childWorktreeRepositories,
         resolveClientWorkspaceStrategy: launches.resolveClientWorkspaceStrategy,
         retryPreparation: launches.retryPreparation,
+        runSetup: launches.runSetup,
         prepareRun: launches.prepareRun,
       }),
       Effect.flip,
