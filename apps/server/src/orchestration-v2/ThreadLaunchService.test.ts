@@ -1201,18 +1201,30 @@ function scheduledTaskInput(id: string, targetProjectId: ProjectId) {
   };
 }
 
-it.effect("records the checkout's branch on a root launch that names none", () => {
+it.effect("records the root checkout before an empty launch accepts its first prompt", () => {
   const harness = makeHarness({
     git: { currentBranch: () => Effect.succeed("fix/checkout-total") },
   });
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
-    const launched = yield* launches.launch(
-      launchInput({ command: "command:launch:root-branch", thread: "thread:launch:root-branch" }),
-    );
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const { thread } = yield* threads.getThreadProjection(launched.threadId);
-    assert.equal(thread.branch, "fix/checkout-total");
+    const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+    const root = launchInput({
+      command: "command:launch:root-branch",
+      thread: "thread:launch:root-branch",
+    });
+    const draft = yield* launches.launch({
+      ...root,
+      commandId: CommandId.make("start-in-worktree"),
+      workspaceStrategy: {
+        type: "existing_worktree",
+        worktreePath: "/repo/other",
+        branch: "other",
+      },
+    });
+    yield* tracker.awaitWorkspaceRelease(draft.threadId);
+    const switched = yield* launches.launch({ ...root, reuseExistingThread: true });
+    assert.isNull(switched.projection.thread.worktreePath);
+    assert.equal(switched.projection.thread.branch, "fix/checkout-total");
   }).pipe(Effect.provide(harness.layer));
 });
 
@@ -1768,6 +1780,13 @@ it.effect("keeps the first message from starting during blocking worktree setup"
       const threads = yield* ThreadManagement.ThreadManagementService;
       const draft = launchInput({ command: "draft", thread: "thread:launch:empty-worktree" });
       const { threadId } = yield* launches.launch(draft);
+      yield* threads.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("old-worktree"),
+        threadId,
+        worktreePath: "/repo/previous",
+        branch: "previous",
+      });
       const claim = {
         ...draft,
         commandId: CommandId.make("command:launch:empty-worktree"),
@@ -1778,6 +1797,7 @@ it.effect("keeps the first message from starting during blocking worktree setup"
       };
       yield* launches.launch(claim);
       yield* Deferred.await(setupStarted);
+      assert.equal(harness.runSetup.mock.calls[0]?.[0]?.worktreePath, "/repo-worktrees/feature");
       const prompt = {
         ...claim,
         initialMessage: { text: "Use the prepared files", attachments: [] },
